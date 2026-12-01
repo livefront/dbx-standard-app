@@ -13,6 +13,18 @@ variables:
     default: "1941c580-cf6c-42ae-9c58-31597c07c200"
   catalog_name:
     default: "sridderhoff_dbx_std_app"
+  sla_target_minutes_sql:
+    description: >-
+      First-response SLA target in minutes by plan tier and ticket priority, as a SQL
+      expression over gold_ticket_facts. The support pipeline uses it to compute the
+      gold columns sla_target_minutes and sla_breached, which the app and Genie read.
+      Basic 450/300/150/75, Pro 225/150/75/38, Enterprise 56/38/19/9 (low/medium/high/urgent).
+    default: >-
+      CASE gold_ticket_facts.plan_tier
+      WHEN 'Basic' THEN CASE gold_ticket_facts.priority WHEN 'low' THEN 450 WHEN 'medium' THEN 300 WHEN 'high' THEN 150 WHEN 'urgent' THEN 75 END
+      WHEN 'Pro' THEN CASE gold_ticket_facts.priority WHEN 'low' THEN 225 WHEN 'medium' THEN 150 WHEN 'high' THEN 75 WHEN 'urgent' THEN 38 END
+      WHEN 'Enterprise' THEN CASE gold_ticket_facts.priority WHEN 'low' THEN 56 WHEN 'medium' THEN 38 WHEN 'high' THEN 19 WHEN 'urgent' THEN 9 END
+      END
 
 resources:
   apps:
@@ -27,11 +39,23 @@ resources:
             value_from: postgres
           - name: SYNCED_SCHEMA
             value: ${resources.schemas.synced.name}
+          # Analytics plugin (KPI queries on the SQL warehouse).
+          - name: DATABRICKS_WAREHOUSE_ID
+            value_from: sql-warehouse
+          # Per-target name of the gold table the KPI queries read (dev mode prefixes schemas).
+          - name: GOLD_TICKET_FACTS
+            value: ${var.catalog_name}.${resources.schemas.gold.name}.gold_ticket_facts
       resources:
         - name: sql-warehouse
           sql_warehouse:
             id: ${resources.sql_warehouses.app_warehouse.id}
             permission: CAN_USE
+        # Grants the app's service principal SELECT on the gold table for KPI queries.
+        - name: gold-ticket-facts
+          uc_securable:
+            securable_type: TABLE
+            securable_full_name: ${var.catalog_name}.${resources.schemas.gold.name}.gold_ticket_facts
+            permission: SELECT
         - name: postgres
           postgres:
             branch: projects/${var.lakebase_project_id}/branches/${var.lakebase_branch_id}
@@ -66,6 +90,7 @@ resources:
         raw_schema: ${resources.schemas.raw.name}
         silver_schema: ${resources.schemas.silver.name}
         gold_schema: ${resources.schemas.gold.name}
+        sla_target_minutes_sql: ${var.sla_target_minutes_sql}
       libraries:
         - glob:
             include: ./pipelines/support/**

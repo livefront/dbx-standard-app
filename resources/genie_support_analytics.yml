@@ -8,24 +8,11 @@
 #   - id-keyed lists are sorted by id, tables by identifier, column_configs by column_name
 #   - SQL in sql_snippets / join_specs must qualify columns with the table name
 # ID prefixes used here: 01 sample questions, 02 example SQL, 03 text instructions,
-# 04 join specs, 05 measures, 06 filters, 07 expressions.
+# 04 join specs, 05 measures, 06 filters, 07 expressions (none: SLA target is a gold column).
 #
 # Business context (column meaning, grain) lives in the gold table COMMENTs in
 # pipelines/support/gold_*.sql; Genie reads those from Unity Catalog. This file adds
 # Genie-only context: synonyms, value matching, joins, definitions, and examples.
-
-variables:
-  sla_target_minutes_sql:
-    description: >-
-      First-response SLA target in minutes by plan tier and ticket priority, as a SQL
-      expression over gold_ticket_facts. Single definition reused by the Genie snippets.
-      Basic 450/300/150/75, Pro 225/150/75/38, Enterprise 56/38/19/9 (low/medium/high/urgent).
-    default: >-
-      CASE gold_ticket_facts.plan_tier
-      WHEN 'Basic' THEN CASE gold_ticket_facts.priority WHEN 'low' THEN 450 WHEN 'medium' THEN 300 WHEN 'high' THEN 150 WHEN 'urgent' THEN 75 END
-      WHEN 'Pro' THEN CASE gold_ticket_facts.priority WHEN 'low' THEN 225 WHEN 'medium' THEN 150 WHEN 'high' THEN 75 WHEN 'urgent' THEN 38 END
-      WHEN 'Enterprise' THEN CASE gold_ticket_facts.priority WHEN 'low' THEN 56 WHEN 'medium' THEN 38 WHEN 'high' THEN 19 WHEN 'urgent' THEN 9 END
-      END
 
 resources:
   genie_spaces:
@@ -128,6 +115,10 @@ resources:
                   enable_entity_matching: true
                 - column_name: resolution_hours
                   synonyms: ["resolution time", "time to resolve"]
+                - column_name: sla_breached
+                  synonyms: ["missed SLA", "late response", "out of SLA", "breached"]
+                - column_name: sla_target_minutes
+                  synonyms: ["SLA", "SLA target", "response target", "SLA threshold"]
                 - column_name: status
                   synonyms: ["state"]
                   enable_format_assistance: true
@@ -145,7 +136,7 @@ resources:
                   - When no time range is given for ticket questions, use the last 30 days and say so.
                   - Measure "last N days" from the most recent date in the data (latest created_date or event_date), not the calendar date.
                   - "Response time" means first_response_minutes. "Resolution time" means resolution_hours, resolved tickets only.
-                  - "SLA", "breach", or "on time" refer to the first-response SLA target, which depends on both plan tier and priority. Use the SLA target and SLA breached definitions.
+                  - "SLA", "breach", or "on time" refer to the first-response SLA target, which depends on both plan tier and priority. Use the sla_target_minutes and sla_breached columns of gold_ticket_facts; never recompute the targets.
                   - "At risk" or "rising errors" means a customer whose errors in the last 7 days exceed their errors in the previous 7 days, from gold_customer_daily_activity.
 
                   ## DATA QUALITY NOTES
@@ -167,10 +158,10 @@ resources:
                 - >-
                   SELECT gold_ticket_facts.ticket_id, gold_ticket_facts.company_name, gold_ticket_facts.plan_tier,
                   gold_ticket_facts.priority, gold_ticket_facts.category, gold_ticket_facts.created_at,
-                  gold_ticket_facts.first_response_minutes, ${var.sla_target_minutes_sql} AS sla_target_minutes
+                  gold_ticket_facts.first_response_minutes, gold_ticket_facts.sla_target_minutes
                   FROM ${var.catalog_name}.${resources.schemas.gold.name}.gold_ticket_facts
                   WHERE gold_ticket_facts.status = 'open'
-                  AND gold_ticket_facts.first_response_minutes > ${var.sla_target_minutes_sql}
+                  AND gold_ticket_facts.sla_breached
                   ORDER BY CASE gold_ticket_facts.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
                   gold_ticket_facts.created_at
             - id: "02000000000000000000000000000002"
@@ -179,8 +170,8 @@ resources:
               sql:
                 - >-
                   SELECT gold_ticket_facts.plan_tier, gold_ticket_facts.priority, COUNT(*) AS tickets,
-                  COUNT_IF(gold_ticket_facts.first_response_minutes > ${var.sla_target_minutes_sql}) AS sla_breaches,
-                  ROUND(100.0 * AVG(CASE WHEN gold_ticket_facts.first_response_minutes > ${var.sla_target_minutes_sql} THEN 1 ELSE 0 END), 1) AS sla_breach_rate_pct
+                  COUNT_IF(gold_ticket_facts.sla_breached) AS sla_breaches,
+                  ROUND(100.0 * AVG(CASE WHEN gold_ticket_facts.sla_breached THEN 1 ELSE 0 END), 1) AS sla_breach_rate_pct
                   FROM ${var.catalog_name}.${resources.schemas.gold.name}.gold_ticket_facts
                   WHERE gold_ticket_facts.created_date > (SELECT MAX(created_date) - INTERVAL 30 DAYS FROM ${var.catalog_name}.${resources.schemas.gold.name}.gold_ticket_facts)
                   GROUP BY gold_ticket_facts.plan_tier, gold_ticket_facts.priority
@@ -219,7 +210,7 @@ resources:
                 - >-
                   SELECT date_trunc('WEEK', gold_ticket_facts.created_at) AS week_start, COUNT(*) AS tickets,
                   ROUND(AVG(gold_ticket_facts.first_response_minutes), 1) AS avg_first_response_minutes,
-                  ROUND(100.0 * AVG(CASE WHEN gold_ticket_facts.first_response_minutes > ${var.sla_target_minutes_sql} THEN 1 ELSE 0 END), 1) AS sla_breach_rate_pct
+                  ROUND(100.0 * AVG(CASE WHEN gold_ticket_facts.sla_breached THEN 1 ELSE 0 END), 1) AS sla_breach_rate_pct
                   FROM ${var.catalog_name}.${resources.schemas.gold.name}.gold_ticket_facts
                   WHERE gold_ticket_facts.created_date > (SELECT MAX(created_date) - INTERVAL 12 WEEKS FROM ${var.catalog_name}.${resources.schemas.gold.name}.gold_ticket_facts)
                   GROUP BY week_start
@@ -254,7 +245,7 @@ resources:
                 display_name: SLA breach rate (%)
                 synonyms: ["SLA miss rate", "percent breached", "SLA compliance"]
                 sql:
-                  - "ROUND(100.0 * AVG(CASE WHEN gold_ticket_facts.first_response_minutes > ${var.sla_target_minutes_sql} THEN 1 ELSE 0 END), 1)"
+                  - "ROUND(100.0 * AVG(CASE WHEN gold_ticket_facts.sla_breached THEN 1 ELSE 0 END), 1)"
               - id: "05000000000000000000000000000002"
                 alias: error_rate_pct
                 display_name: Error rate (%)
@@ -266,7 +257,7 @@ resources:
                 display_name: SLA breached
                 synonyms: ["missed SLA", "late response", "out of SLA"]
                 sql:
-                  - "gold_ticket_facts.first_response_minutes > ${var.sla_target_minutes_sql}"
+                  - "gold_ticket_facts.sla_breached"
               - id: "06000000000000000000000000000002"
                 display_name: Open tickets
                 synonyms: ["unresolved", "backlog", "in the queue"]
@@ -277,10 +268,3 @@ resources:
                 synonyms: ["urgent backlog", "open P1s"]
                 sql:
                   - "gold_ticket_facts.status = 'open' AND gold_ticket_facts.priority = 'urgent'"
-            expressions:
-              - id: "07000000000000000000000000000001"
-                alias: sla_target_minutes
-                display_name: SLA target (minutes)
-                synonyms: ["SLA", "response target", "SLA threshold"]
-                sql:
-                  - "${var.sla_target_minutes_sql}"

@@ -1,0 +1,33 @@
+# Refresh the console's data: run the support pipeline (raw -> gold), then re-snapshot
+# the Lakebase synced tables and re-grant the app read access on them.
+# No schedule yet; run with `databricks bundle run refresh_support_data -t <target>`.
+
+resources:
+  jobs:
+    refresh_support_data:
+      name: refresh-support-data
+      performance_target: STANDARD
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "6"
+            dependencies:
+              - databricks-sdk>=0.81.0
+              - psycopg[binary]>=3.2
+      tasks:
+        - task_key: support_pipeline
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.support_pipeline.id}
+        - task_key: refresh_lakebase
+          depends_on:
+            - task_key: support_pipeline
+          environment_key: default
+          spark_python_task:
+            python_file: ../jobs/refresh_lakebase.py
+            parameters:
+              - "--synced-tables"
+              - "${resources.postgres_synced_tables.ticket_facts.synced_table_id},${resources.postgres_synced_tables.customer_features.synced_table_id}"
+              - "--endpoint"
+              - "projects/${var.lakebase_project_id}/branches/${var.lakebase_branch_id}/endpoints/primary"
+              - "--app-sp"
+              - "${resources.apps.dbx-standard-app.service_principal_client_id}"
