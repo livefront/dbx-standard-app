@@ -1,0 +1,30 @@
+# Pull Jira status changes on action items back into Lakebase (Jira -> app).
+# The app pushes its own edits to Jira immediately; this covers edits made in Jira.
+# Runs every 15 minutes. Development-mode deploys pause schedules, so on dev run it
+# with `databricks bundle run sync_jira -t dev`.
+
+resources:
+  jobs:
+    sync_jira:
+      name: sync-jira-actions
+      performance_target: STANDARD
+      schedule:
+        quartz_cron_expression: "0 0/15 * * * ?"
+        timezone_id: "America/New_York"
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "6"
+            dependencies:
+              - databricks-sdk>=0.81.0
+              - psycopg[binary]>=3.2
+      tasks:
+        - task_key: pull_jira_status
+          environment_key: default
+          spark_python_task:
+            python_file: ../jobs/sync_jira.py
+            parameters:
+              - "--endpoint"
+              - "projects/${var.lakebase_project_id}/branches/${var.lakebase_branch_id}/endpoints/primary"
+              - "--connection"
+              - "${var.jira_connection}"

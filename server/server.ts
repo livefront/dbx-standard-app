@@ -1,6 +1,7 @@
 import { analytics, createApp, lakebase, server } from "@databricks/appkit";
 import express from "express";
 import { migrate } from "./db/migrate.ts";
+import { registerActionRoutes } from "./routes/actions.ts";
 import { registerConsoleRoutes } from "./routes/console.ts";
 
 await createApp({
@@ -14,6 +15,7 @@ await createApp({
     appkit.server.extend((app) => {
       app.use("/api", express.json());
       registerConsoleRoutes(app, query);
+      registerActionRoutes(app, query);
     });
   },
 });

@@ -1,7 +1,8 @@
-import type { Application, Request, RequestHandler } from "express";
+import type { Application } from "express";
 import { z } from "zod";
 import type { LakebasePool } from "@databricks/appkit";
 import { config } from "../config.ts";
+import { route, userEmail } from "./util.ts";
 
 type Query = LakebasePool["query"];
 
@@ -14,20 +15,6 @@ const TICKETS_CTE = `
   tickets AS (
     SELECT * FROM "${config.syncedSchema}".ticket_facts
   )`;
-
-/** Express 4 doesn't catch rejected promises; turn them into a 500 instead of a crash. */
-function route(handler: RequestHandler): RequestHandler {
-  return (req, res, next) => {
-    Promise.resolve(handler(req, res, next)).catch((err: unknown) => {
-      console.error(`[api] ${req.method} ${req.path} failed:`, err);
-      if (!res.headersSent) res.status(500).json({ error: "Internal error" });
-    });
-  };
-}
-
-function userEmail(req: Request): string {
-  return req.header("x-forwarded-email") ?? "local-dev@example.com";
-}
 
 const listParams = z.object({
   status: z.enum(["open", "resolved", "all"]).default("open"),
@@ -137,7 +124,8 @@ export function registerConsoleRoutes(app: Application, query: Query): void {
       return;
     }
     const { rows: actions } = await query(
-      `SELECT id, title, status, source, assignee, due_date::text, jira_key, jira_status, sync_state, created_at
+      `SELECT id, ticket_id, title, description, status, source, assignee, due_date::text AS due_date,
+              jira_key, jira_status, sync_state, sync_error, last_synced_at, created_by, created_at
        FROM app.action_items WHERE ticket_id = $1 ORDER BY created_at DESC`,
       [id.data],
     );

@@ -13,6 +13,18 @@ variables:
     default: "1941c580-cf6c-42ae-9c58-31597c07c200"
   catalog_name:
     default: "sridderhoff_dbx_std_app"
+  jira_connection:
+    description: Unity Catalog HTTP connection to Jira (OAuth U2M Shared, created in the UI)
+    default: jira_http
+  jira_project_key:
+    description: Jira project that action items sync to
+    default: DBX
+  jira_issue_type:
+    description: Jira issue type created for action items
+    default: Story
+  jira_site_url:
+    description: Jira site, for "open in Jira" links
+    default: https://livefront.atlassian.net
   sla_target_minutes_sql:
     description: >-
       First-response SLA target in minutes by plan tier and ticket priority, as a SQL
@@ -45,6 +57,15 @@ resources:
           # Per-target name of the gold table the KPI queries read (dev mode prefixes schemas).
           - name: GOLD_TICKET_FACTS
             value: ${var.catalog_name}.${resources.schemas.gold.name}.gold_ticket_facts
+          # Jira sync for action items (server/jira.ts).
+          - name: JIRA_CONNECTION
+            value: ${var.jira_connection}
+          - name: JIRA_PROJECT_KEY
+            value: ${var.jira_project_key}
+          - name: JIRA_ISSUE_TYPE
+            value: ${var.jira_issue_type}
+          - name: JIRA_SITE_URL
+            value: ${var.jira_site_url}
       resources:
         - name: sql-warehouse
           sql_warehouse:
@@ -56,6 +77,12 @@ resources:
             securable_type: TABLE
             securable_full_name: ${var.catalog_name}.${resources.schemas.gold.name}.gold_ticket_facts
             permission: SELECT
+        # Lets the app's service principal call Jira through the UC HTTP connection.
+        - name: jira
+          uc_securable:
+            securable_type: CONNECTION
+            securable_full_name: ${var.jira_connection}
+            permission: USE_CONNECTION
         - name: postgres
           postgres:
             branch: projects/${var.lakebase_project_id}/branches/${var.lakebase_branch_id}

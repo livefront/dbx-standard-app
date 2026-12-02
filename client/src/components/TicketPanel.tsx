@@ -23,7 +23,9 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@databricks/appkit-ui/react";
-import { Sparkles } from "lucide-react";
+import { Plus, Sparkles } from "lucide-react";
+import { ActionSheet, type ActionSheetMode } from "./actions/ActionSheet";
+import { JiraStatus } from "./actions/JiraStatus";
 import { api, PRIORITIES, TRIAGE_STATUSES, type NumLike, type TicketDetail, type Triage } from "../lib/api";
 import { dateTime, label, minutes, money, num, priorityVariant } from "../lib/format";
 
@@ -153,6 +155,11 @@ export function TicketPanel(props: { ticketId: NumLike | null; onClose: () => vo
   const [ticket, setTicket] = useState<TicketDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const [actionSheet, setActionSheet] = useState<ActionSheetMode>(null);
+  const actionsChanged = () => {
+    setVersion((v) => v + 1);
+    props.onChanged();
+  };
 
   useEffect(() => {
     if (props.ticketId === null) return;
@@ -260,24 +267,36 @@ export function TicketPanel(props: { ticketId: NumLike | null; onClose: () => vo
               <Separator />
 
               <section className="space-y-2">
-                <h3 className="font-medium">Action items</h3>
+                <div className="flex items-center justify-between">
+                  <h3 className="font-medium">Action items</h3>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setActionSheet({ kind: "create", ticketId: current.ticket_id })}
+                  >
+                    <Plus className="size-4" /> Add action
+                  </Button>
+                </div>
                 {current.actions.length === 0 ? (
                   <p className="text-sm text-muted-foreground">No action items for this ticket yet.</p>
                 ) : (
                   <ul className="divide-y rounded-md border text-sm">
                     {current.actions.map((a) => (
-                      <li key={a.id} className="flex items-start justify-between gap-3 p-3">
+                      <li
+                        key={a.id}
+                        className="flex cursor-pointer items-start justify-between gap-3 p-3 hover:bg-muted/50"
+                        tabIndex={0}
+                        onClick={() => setActionSheet({ kind: "edit", action: a })}
+                        onKeyDown={(e) => e.key === "Enter" && setActionSheet({ kind: "edit", action: a })}
+                      >
                         <div>
                           <div className="font-medium">{a.title}</div>
                           <div className="text-xs text-muted-foreground">
-                            {label(a.source)} · {a.assignee ?? "Unassigned"}
+                            {label(a.source)} · {a.assignee ?? "Unassigned"} · {label(a.status)}
                           </div>
                         </div>
-                        <div className="flex shrink-0 flex-col items-end gap-1">
-                          <Badge variant="outline">{label(a.status)}</Badge>
-                          <span className="text-xs text-muted-foreground">
-                            {a.jira_key ?? (a.sync_state === "not_synced" ? "Not in Jira yet" : label(a.sync_state))}
-                          </span>
+                        <div className="shrink-0">
+                          <JiraStatus action={a} onChange={actionsChanged} />
                         </div>
                       </li>
                     ))}
@@ -288,6 +307,7 @@ export function TicketPanel(props: { ticketId: NumLike | null; onClose: () => vo
           </>
         )}
       </SheetContent>
+      <ActionSheet mode={actionSheet} onClose={() => setActionSheet(null)} onSaved={actionsChanged} />
     </Sheet>
   );
 }
